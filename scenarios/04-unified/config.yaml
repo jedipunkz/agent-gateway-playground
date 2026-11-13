@@ -1,0 +1,113 @@
+# 01-03 を 1 つの gateway プロセスにまとめ、trace を OTLP/HTTP で traceview (:4318) に送る。
+#   :3000 A2A (planner, worker) / :3001 MCP (docs, ops) / :4000 LLM (fake)
+config:
+  session:
+    key: $SESSION_KEY
+  readinessAddr: 127.0.0.1:15021
+  statsAddr: 127.0.0.1:15020
+  tracing:
+    otlpEndpoint: http://127.0.0.1:4318
+    otlpProtocol: http
+    randomSampling: "true"
+gateways:
+  a2a:
+    port: 3000
+    bindAddress: 127.0.0.1
+  mcp:
+    port: 3001
+    bindAddress: 127.0.0.1
+  llm:
+    port: 4000
+    bindAddress: 127.0.0.1
+routes:
+- name: planner
+  gateways: a2a
+  matches:
+  - path:
+      pathPrefix: /planner
+  policies:
+    urlRewrite:
+      path:
+        prefix: /
+    a2a: {}
+  backends:
+  - host: 127.0.0.1:9302
+- name: worker
+  gateways: a2a
+  matches:
+  - path:
+      pathPrefix: /worker
+  policies:
+    urlRewrite:
+      path:
+        prefix: /
+    a2a: {}
+  backends:
+  - host: 127.0.0.1:9301
+mcp:
+  gateways: mcp
+  policies:
+    jwtAuth:
+      mode: strict
+      providers:
+      - issuer: agent-gateway-playground
+        audiences: [playground]
+        jwks:
+          file: ./jwt/jwks.json
+    # tool 単位の認可。判定に使えるのは tool 名・target・JWT claim など (引数は見えない)
+    mcpAuthorization:
+      rules:
+      # 有効な JWT があれば読み取り系 tool は使える
+      - allow: 'mcp.tool.name in ["search_docs", "get_status"]'
+      # restart_service は operator だけ
+      - allow: 'jwt.role == "operator" && mcp.tool.name == "restart_service"'
+    # 引数を見た制御は guardrail で行う。payments の再起動は operator でも拒否する
+    mcpGuardrails:
+      processors:
+      - kind: expression
+        methods: {"tools/call": request}
+        condition: >-
+          mcp.tool.target == "ops" &&
+          mcp.params.name == "restart_service" &&
+          has(mcp.params.arguments.service) &&
+          mcp.params.arguments.service == "payments"
+        reject: "restarting payments requires a change request"
+  targets:
+  - name: docs
+    mcp:
+      host: http://127.0.0.1:9201/mcp
+  - name: ops
+    mcp:
+      host: http://127.0.0.1:9202/mcp
+llm:
+  gateways: llm
+  policies:
+    apiKey:
+      mode: strict
+      location:
+        header:
+          name: authorization
+          prefix: 'Bearer '
+      keys:
+      - key: $TEAM_A_KEY
+        metadata:
+          team: team-a
+      - key: $TEAM_B_KEY
+        metadata:
+          team: team-b
+    # team ごとに 1 分あたり 40 token まで
+    localRateLimit:
+    - type: tokens
+      maxTokens: 40
+      tokensPerFill: 40
+      fillInterval: 60s
+      key: apiKey.team
+  models:
+  - name: fake
+    provider:
+      custom:
+        formats:
+        - type: completions
+    params:
+      baseUrl: http://127.0.0.1:9100/v1
+      model: fake-1

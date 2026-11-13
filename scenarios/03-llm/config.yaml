@@ -1,0 +1,43 @@
+# fake LLM を OpenAI 互換の custom provider として登録し、API key 認証と token 単位の rate limit をかける。
+# key は環境変数から読む (TEAM_A_KEY / TEAM_B_KEY)。
+config:
+  session:
+    key: $SESSION_KEY
+  readinessAddr: 127.0.0.1:15021
+  statsAddr: 127.0.0.1:15020
+gateways:
+  llm:
+    port: 4000
+    bindAddress: 127.0.0.1
+llm:
+  gateways: llm
+  policies:
+    apiKey:
+      mode: strict
+      location:
+        header:
+          name: authorization
+          prefix: 'Bearer '
+      keys:
+      - key: $TEAM_A_KEY
+        metadata:
+          team: team-a
+      - key: $TEAM_B_KEY
+        metadata:
+          team: team-b
+    # team ごとに 1 分あたり 40 token まで
+    localRateLimit:
+    - type: tokens
+      maxTokens: 40
+      tokensPerFill: 40
+      fillInterval: 60s
+      key: apiKey.team
+  models:
+  - name: fake
+    provider:
+      custom:
+        formats:
+        - type: completions
+    params:
+      baseUrl: http://127.0.0.1:9100/v1
+      model: fake-1
