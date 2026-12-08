@@ -1,0 +1,45 @@
+# config.yaml に session-affinity-filter を足した設定 (シナリオ 04)。
+# EPP は選んだ endpoint を base64 にして response header x-session-token で返す。
+# client が次のリクエストでその header を送り返すと、同じ endpoint に絞り込まれる。
+apiVersion: llm-d.ai/v1
+kind: EndpointPickerConfig
+
+plugins:
+  - name: file-discovery
+    type: file-discovery
+    parameters:
+      path: /etc/epp/endpoints.yaml
+      watchFile: true
+
+  - type: session-affinity-filter
+    parameters:
+      strategy: encoded_endpoint_header
+      encodedEndpointHeaderConfig:
+        header: x-session-token
+
+  - type: approx-prefix-cache-producer
+  - type: inflight-load-producer
+  - type: prefix-cache-affinity-filter
+  - type: token-load-scorer
+
+  - name: metrics-source
+    type: metrics-data-source
+  - name: metrics-extractor
+    type: core-metrics-extractor
+
+schedulingProfiles:
+  - name: default
+    plugins:
+      - pluginRef: session-affinity-filter
+      - pluginRef: prefix-cache-affinity-filter
+      - pluginRef: token-load-scorer
+
+dataLayer:
+  injectDefaults: false
+  discovery:
+    endpoints:
+      pluginRef: file-discovery
+  sources:
+    - pluginRef: metrics-source
+      extractors:
+        - pluginRef: metrics-extractor

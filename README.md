@@ -3,6 +3,8 @@
 [agentgateway](https://github.com/agentgateway/agentgateway) v1.7.0 で A2A / MCP / LLM のトラフィックを 1 つの gateway に通し、認可・rate limit・trace を確かめるサンプル集です。
 エージェント、MCP server、LLM はすべて Go で書いた小さな偽物で、API key も Docker も不要です。
 
+agentgateway の先で推論サーバ群へ振り分ける [llm-d](https://github.com/llm-d/llm-d) の router を、Kubernetes なしの docker compose で動かすサンプルを [`llm-d/`](llm-d/) に置いています。こちらだけ Docker が必要です。
+
 ## 構成
 
 ```mermaid

@@ -1,0 +1,100 @@
+# llm-d router (Envoy + EPP) を Kubernetes なしで動かす構成。
+# model server は GPU 不要の llm-d-inference-sim を 3 台並べる。
+#
+# file-discovery plugin は endpoints.yaml のホスト名を解決しないため、
+# 各 container の IPv4 を固定し、endpoints.yaml にはその IP を直接書く。
+name: llm-d
+
+x-sim: &sim
+  image: ghcr.io/llm-d/llm-d-inference-sim:v1.1.0
+
+# SIM_TTFT は全台共通の time-to-first-token。SIM0_TTFT で sim-0 だけ遅くできる (シナリオ 03)
+services:
+  sim-0:
+    <<: *sim
+    command:
+      - --model=${MODEL:-Qwen/Qwen3-0.6B}
+      - --port=8000
+      - --max-num-seqs=${SIM_MAX_NUM_SEQS:-5}
+      - --max-model-len=4096
+      - --time-to-first-token=${SIM0_TTFT:-${SIM_TTFT:-200ms}}
+      - --inter-token-latency=${SIM_ITL:-20ms}
+    networks:
+      llmd:
+        ipv4_address: 172.30.89.10
+  sim-1:
+    <<: *sim
+    command:
+      - --model=${MODEL:-Qwen/Qwen3-0.6B}
+      - --port=8000
+      - --max-num-seqs=${SIM_MAX_NUM_SEQS:-5}
+      - --max-model-len=4096
+      - --time-to-first-token=${SIM_TTFT:-200ms}
+      - --inter-token-latency=${SIM_ITL:-20ms}
+    networks:
+      llmd:
+        ipv4_address: 172.30.89.11
+  sim-2:
+    <<: *sim
+    command:
+      - --model=${MODEL:-Qwen/Qwen3-0.6B}
+      - --port=8000
+      - --max-num-seqs=${SIM_MAX_NUM_SEQS:-5}
+      - --max-model-len=4096
+      - --time-to-first-token=${SIM_TTFT:-200ms}
+      - --inter-token-latency=${SIM_ITL:-20ms}
+    networks:
+      llmd:
+        ipv4_address: 172.30.89.12
+
+  epp:
+    image: ghcr.io/llm-d/llm-d-router-endpoint-picker:v1.1.0
+    command:
+      - --config-file=/etc/epp/${EPP_CONFIG:-config.yaml}
+      # file-discovery では pool-name / pool-namespace はラベルとしてだけ使われる
+      - --pool-name=file-discovery
+      - --pool-namespace=default
+      # k8s の InferenceObjective の代わりに、objective 名と priority の対応をファイルで渡す (シナリオ 06)
+      - --objectives-file=/etc/epp/objectives.yaml
+      - --grpc-port=9002
+      - --grpc-health-port=9003
+      - --metrics-port=9090
+      # Envoy と同じ閉じた network 内だけで通信するため TLS を外す
+      - --secure-serving=false
+      # 既定の metrics 認証は Kubernetes の TokenReview を使うため外す。
+      # 代わりに host 側は 127.0.0.1 にだけ公開する
+      - --metrics-endpoint-auth=false
+      - --health-checking=true
+      # session-affinity-filter など Alpha の plugin を使うときだけ true にする (シナリオ 04)
+      - --allow-experimental-plugins=${EPP_ALLOW_EXPERIMENTAL:-false}
+      - --v=${EPP_LOG_LEVEL:-2}
+    volumes:
+      # シナリオ 05 は endpoints.yaml を書き換えるため、作業用コピーを EPP_DIR で渡す
+      - ${EPP_DIR:-./epp}:/etc/epp:ro
+    ports:
+      - 127.0.0.1:9090:9090
+    networks:
+      llmd:
+        ipv4_address: 172.30.89.2
+    depends_on: [sim-0, sim-1, sim-2]
+
+  envoy:
+    image: docker.io/envoyproxy/envoy:distroless-v1.33.2
+    # access log の flush 間隔の既定は 10 秒のため、シナリオで即座に読めるよう短くする
+    command: ["-c", "/etc/envoy/envoy.yaml", "--log-level", "warn", "--file-flush-interval-msec", "200"]
+    volumes:
+      - ./envoy/envoy.yaml:/etc/envoy/envoy.yaml:ro
+    ports:
+      - 127.0.0.1:8081:8081
+      # admin (/clusters, /stats) は host の 127.0.0.1 にだけ公開する
+      - 127.0.0.1:19000:19000
+    networks:
+      llmd:
+        ipv4_address: 172.30.89.3
+    depends_on: [epp]
+
+networks:
+  llmd:
+    ipam:
+      config:
+        - subnet: 172.30.89.0/24

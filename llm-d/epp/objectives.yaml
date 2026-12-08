@@ -1,0 +1,8 @@
+# --objectives-file で読む objective の一覧。
+# リクエストは x-llm-d-inference-objective header で objective 名を指定する。
+# priority が大きいほど flow control で先に dispatch される (flowControl feature gate が有効なときだけ効く)。
+objectives:
+  - name: interactive
+    priority: 100
+  - name: batch
+    priority: 0

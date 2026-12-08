@@ -1,0 +1,13 @@
+# file-discovery plugin が読む endpoint 一覧。
+# address は IPv4 を直接書く (ホスト名は解決されない)。compose.yaml の固定 IP と合わせる。
+# watchFile: true のため、atomic に書き換える (別名で書いて mv する) と EPP が再起動なしで読み直す。
+endpoints:
+  - name: sim-0
+    address: 172.30.89.10
+    port: "8000"
+  - name: sim-1
+    address: 172.30.89.11
+    port: "8000"
+  - name: sim-2
+    address: 172.30.89.12
+    port: "8000"
