@@ -1,0 +1,64 @@
+# config.yaml に flow control を足した設定 (シナリオ 06)。
+# sim が詰まる (saturation) と、EPP はリクエストを自分の queue に溜め、priority の高い band から dispatch する。
+# priority はリクエストの x-llm-d-inference-objective header -> objectives.yaml の対応で決まる。
+# 同じ band の中では x-llm-d-inference-fairness-id header (tenant) ごとに round robin で取り出す。
+apiVersion: llm-d.ai/v1
+kind: EndpointPickerConfig
+
+featureGates:
+  - flowControl
+
+plugins:
+  - name: file-discovery
+    type: file-discovery
+    parameters:
+      path: /etc/epp/endpoints.yaml
+      watchFile: true
+
+  - type: approx-prefix-cache-producer
+  - type: inflight-load-producer
+  - type: prefix-cache-affinity-filter
+  - type: token-load-scorer
+
+  # sim の waiting queue が 1 件でもあれば詰まっているとみなす (既定は 5)。
+  # sim の max-num-seqs が 5 と小さいため、既定のままだと EPP が溜める前に sim 側の queue に入ってしまう
+  - name: utilization-detector
+    type: utilization-detector
+    parameters:
+      queueDepthThreshold: 1
+
+  - name: round-robin
+    type: round-robin-fairness-policy
+
+  - name: metrics-source
+    type: metrics-data-source
+  - name: metrics-extractor
+    type: core-metrics-extractor
+
+schedulingProfiles:
+  - name: default
+    plugins:
+      - pluginRef: prefix-cache-affinity-filter
+      - pluginRef: token-load-scorer
+
+dataLayer:
+  injectDefaults: false
+  discovery:
+    endpoints:
+      pluginRef: file-discovery
+  sources:
+    - pluginRef: metrics-source
+      extractors:
+        - pluginRef: metrics-extractor
+
+flowControl:
+  defaultRequestTTL: 60s
+  saturationDetector:
+    pluginRef: utilization-detector
+  defaultPriorityBand:
+    fairnessPolicyRef: round-robin
+  priorityBands:
+    - priority: 100
+      fairnessPolicyRef: round-robin
+    - priority: 0
+      fairnessPolicyRef: round-robin

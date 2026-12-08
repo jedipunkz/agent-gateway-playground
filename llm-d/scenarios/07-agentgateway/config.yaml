@@ -1,0 +1,46 @@
+# agentgateway の LLM route の先に llm-d (Envoy :8081) を置く。
+# client は API key だけを送る。agentgateway が key の metadata から
+# llm-d 用の header (tenant = fairness-id、priority = objective) を付けて転送する。
+# key は環境変数から読む (CHAT_KEY / BATCH_KEY)。
+config:
+  session:
+    key: $SESSION_KEY
+  readinessAddr: 127.0.0.1:15021
+  statsAddr: 127.0.0.1:15020
+gateways:
+  llm:
+    port: 4000
+    bindAddress: 127.0.0.1
+llm:
+  gateways: llm
+  policies:
+    apiKey:
+      mode: strict
+      location:
+        header:
+          name: authorization
+          prefix: 'Bearer '
+      keys:
+      - key: $CHAT_KEY
+        metadata:
+          team: team-chat
+          objective: interactive
+      - key: $BATCH_KEY
+        metadata:
+          team: team-batch
+          objective: batch
+    # 値は CEL 式。client が自分で付けた同名 header は上書きされる
+    transformations:
+      request:
+        set:
+          x-llm-d-inference-fairness-id: apiKey.team
+          x-llm-d-inference-objective: apiKey.objective
+  models:
+  - name: Qwen/Qwen3-0.6B
+    provider:
+      custom:
+        formats:
+        - type: completions
+    params:
+      baseUrl: http://127.0.0.1:8081/v1
+      model: Qwen/Qwen3-0.6B
